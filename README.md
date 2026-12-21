@@ -7,6 +7,7 @@ A one-page lead pipeline for Upwork, built as a [Claude](https://claude.ai) arti
 - Tracks jobs by status: to decide, drafting, applied, won or lost, skipped.
 - Adds a job by pasting its Upwork link. The board opens the job through the Upwork connector, scores it and writes a short summary.
 - Writes a proposal draft on request. You review and send every proposal yourself: nothing is sent from the board.
+- Quick filter buttons at the top (Power Platform, Power Automate, Power Apps, Copilot Studio, Claude Code) show only the board's jobs that mention that tool in the title, summary or draft. Power Platform also covers Power Apps, Power Automate, Dataverse and Copilot Studio. Click again to clear.
 - Records skip reasons, so later scans learn which jobs to score lower.
 
 ## How it runs

@@ -68,6 +68,12 @@ summary{cursor:pointer;font-weight:500;font-size:15px}
 .addjob .msg.bad{color:var(--acc)}.addjob .msg.good{color:var(--ok)}
 .busy{font-size:14px;font-weight:500;color:var(--blue)}
 .tools .right{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.quick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
+.quick .lbl{font-size:14px;font-weight:700;margin-right:4px}
+.quick button{font:inherit;font-size:14px;font-weight:500;padding:6px 12px;min-height:34px;border:1px solid var(--ink);background:var(--panel);color:var(--ink);border-radius:999px;cursor:pointer}
+.quick button:hover{border-color:var(--acc);color:var(--acc)}
+.quick button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.quick button small{font-size:12px;opacity:.75;margin-left:4px;font-variant-numeric:tabular-nums}
 @media(max-width:760px){.row{grid-template-columns:44px minmax(0,1fr)}.act{grid-column:1/3}details{grid-column:1/3}.score{font-size:24px}.tally{grid-template-columns:repeat(3,minmax(0,1fr))}.tally button:nth-child(3){border-right:0}.tally button:nth-child(n+4){border-top:1px solid var(--rule)}}
 </style>
 
@@ -79,6 +85,8 @@ summary{cursor:pointer;font-weight:500;font-size:15px}
     </div>
     <p class="note" id="sync">Connecting…</p>
   </div>
+
+  <div class="quick" id="quick" role="group" aria-label="Quick filter"></div>
 
   <div class="tally" id="tally" role="group" aria-label="Filter by status"></div>
 
@@ -111,14 +119,29 @@ const STAMP={new:'New',draft:'Draft requested',ready:'Draft ready',applied:'Appl
 const REASONS=['budget','stack','client','country','scope','crowded','developer job','other'];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl=u=>/^https:\/\//.test(u||'')?u:'';
+const QUICK=[
+  {k:'Power Platform',m:['power platform','power apps','powerapps','power automate','dataverse','copilot studio']},
+  {k:'Power Automate',m:['power automate']},
+  {k:'Power Apps',m:['power apps','powerapps','power app ']},
+  {k:'Copilot Studio',m:['copilot studio']},
+  {k:'Claude Code',m:['claude code']}
+];
+let quick='';try{quick=localStorage.getItem('upw-quick')||''}catch(e){}
+const qText=j=>(' '+[j.title,j.note,j.tag,j.draft].join(' ')+' ').toLowerCase().replace(/\s+/g,' ');
+const quickHit=(j,k)=>{const d=QUICK.find(x=>x.k===k);return !d||d.m.some(w=>qText(j).includes(w))};
+const inQuick=j=>!quick||quickHit(j,quick);
 let jobs=[],filter='open',db=null,canWrite=true,q='';
 try{filter=localStorage.getItem('upw-filter')||'open'}catch(e){}
 const $=id=>document.getElementById(id);
 const fmtDate=s=>{if(!s)return'';const d=new Date(s);if(isNaN(d))return esc(s);return d.toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})};
 const groupOf=s=>GROUPS.find(g=>g.st.includes(s))?.k||'open';
 
+function renderQuick(){
+  const g=GROUPS.find(x=>x.k===filter)||GROUPS[0];
+  $('quick').innerHTML='<span class="lbl">Show only:</span>'+QUICK.map(d=>{const n=jobs.filter(j=>g.st.includes(j.status||'new')&&quickHit(j,d.k)).length;return `<button type="button" data-q="${esc(d.k)}" aria-pressed="${quick===d.k}">${esc(d.k)}<small>${n}</small></button>`}).join('');
+}
 function renderTally(){
-  $('tally').innerHTML=GROUPS.map(g=>{const n=jobs.filter(j=>groupOf(j.status||'new')===g.k).length;return `<button aria-pressed="${filter===g.k}" data-f="${g.k}"><b>${n}</b><span>${g.label}</span></button>`}).join('');
+  $('tally').innerHTML=GROUPS.map(g=>{const n=jobs.filter(inQuick).filter(j=>groupOf(j.status||'new')===g.k).length;return `<button aria-pressed="${filter===g.k}" data-f="${g.k}"><b>${n}</b><span>${g.label}</span></button>`}).join('');
 }
 function rowHtml(j){
   const st=j.status||'new',sc=Number(j.score)||0,url=safeUrl(j.url);
@@ -146,14 +169,15 @@ function rowHtml(j){
     <div class="act">${act}<span class="err" hidden></span></div>${draft}</div>`;
 }
 function render(){
-  renderTally();
+  renderTally();renderQuick();
   const g=GROUPS.find(x=>x.k===filter)||GROUPS[0];
   const ql=q.toLowerCase();
-  const list=jobs.filter(j=>g.st.includes(j.status||'new')).filter(j=>!ql||[j.title,j.client,j.note,j.skip_reason,j.tag].join(' ').toLowerCase().includes(ql))
+  const list=jobs.filter(j=>g.st.includes(j.status||'new')).filter(inQuick).filter(j=>!ql||[j.title,j.client,j.note,j.skip_reason,j.tag].join(' ').toLowerCase().includes(ql))
     .sort((a,b)=>(b.found||'').localeCompare(a.found||''));
-  $('list').innerHTML=list.length?list.map(rowHtml).join(''):`<div class="empty">${q?'No jobs match your search.':filter==='open'?'Nothing waiting for you. New jobs appear here after each hourly scan.':'No jobs here yet.'}</div>`;
+  $('list').innerHTML=list.length?list.map(rowHtml).join(''):`<div class="empty">${q||quick?'No jobs match '+(quick&&!q?'“'+esc(quick)+'” here.':'your search.'):filter==='open'?'Nothing waiting for you. New jobs appear here after each hourly scan.':'No jobs here yet.'}</div>`;
 }
 $('tally').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filter=b.dataset.f;try{localStorage.setItem('upw-filter',filter)}catch(e){}render()});
+$('quick').addEventListener('click',e=>{const b=e.target.closest('button[data-q]');if(!b)return;quick=quick===b.dataset.q?'':b.dataset.q;try{localStorage.setItem('upw-quick',quick)}catch(x){}render()});
 $('q').addEventListener('input',e=>{q=e.target.value;render()});
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 $('list').addEventListener('click',async e=>{
