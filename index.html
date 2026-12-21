@@ -68,6 +68,22 @@ summary{cursor:pointer;font-weight:500;font-size:15px}
 .addjob .msg.bad{color:var(--acc)}.addjob .msg.good{color:var(--ok)}
 .busy{font-size:14px;font-weight:500;color:var(--blue)}
 .tools .right{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.quick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
+.quick .lbl{font-size:14px;font-weight:700;margin-right:4px}
+.quick button{font:inherit;font-size:14px;font-weight:500;padding:6px 12px;min-height:34px;border:1px solid var(--ink);background:var(--panel);color:var(--ink);border-radius:999px;cursor:pointer}
+.quick button:hover{border-color:var(--acc);color:var(--acc)}
+.quick button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.qres{background:var(--panel);border:1px solid var(--rule);border-top:3px solid var(--acc);margin-top:12px}
+.qres .qh{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-between;align-items:center;padding:10px 18px;border-bottom:1px solid var(--rule)}
+.qres .qh b{font-size:16px}
+.qres .qh .right{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px}
+.qres .qh a{color:inherit}
+.qrow{display:grid;grid-template-columns:minmax(0,1fr) 170px;gap:8px 18px;padding:12px 18px;border-bottom:1px solid var(--rule)}
+.qrow:last-child{border-bottom:0}
+.qrow .snip{font-size:14px;color:var(--mut);margin:4px 0 0}
+.qrow .act{justify-content:center}
+.qmore{padding:10px 18px;text-align:center}
+@media(max-width:760px){.qrow{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.row{grid-template-columns:44px minmax(0,1fr)}.act{grid-column:1/3}details{grid-column:1/3}.score{font-size:24px}.tally{grid-template-columns:repeat(3,minmax(0,1fr))}.tally button:nth-child(3){border-right:0}.tally button:nth-child(n+4){border-top:1px solid var(--rule)}}
 </style>
 
@@ -79,6 +95,9 @@ summary{cursor:pointer;font-weight:500;font-size:15px}
     </div>
     <p class="note" id="sync">Connecting…</p>
   </div>
+
+  <div class="quick" id="quick" role="group" aria-label="Quick Upwork job search"></div>
+  <div class="qres" id="qres" hidden></div>
 
   <div class="tally" id="tally" role="group" aria-label="Filter by status"></div>
 
@@ -253,6 +272,60 @@ function draftFlow(id,explicit){
   const j=jobs.find(x=>x.id===id);
   if(j?.needs_enrich)enrich(id,{thenDraft:true});else makeDraft(id);
 }
+// ---- Quick search: live Upwork job search by title (read-only), add a result to the board ----
+const QUICK=['Power Platform','Power Automate','Power Apps','Copilot Studio','Claude Code'];
+let qTerm='',qJobs=[],qCursor=null,qMore=false,qBusy=false,qErr='',qSeq=0;
+const qWebUrl=t=>'https://www.upwork.com/nx/search/jobs/?q='+encodeURIComponent('"'+t+'"')+'&sort=recency';
+const stripTags=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+const ago=s=>{const d=new Date(s);if(isNaN(d))return'';const m=Math.round((Date.now()-d)/60000);if(m<60)return Math.max(m,1)+' min ago';const h=Math.round(m/60);if(h<48)return h+' h ago';return Math.round(h/24)+' days ago'};
+const qBudget=j=>{const b=String(j.budget??'').trim().replace(/\.00\b/g,'');if(j.job_type==='fixed')return b?'Fixed $'+b.replace(/^\$/,''):'Fixed price';return 'Hourly'+(b?' '+(/^\d/.test(b)?'$':'')+b:'')};
+function renderQuick(){
+  $('quick').innerHTML='<span class="lbl">Search Upwork:</span>'+QUICK.map(t=>`<button type="button" data-q="${esc(t)}" aria-pressed="${qTerm===t}">${esc(t)}</button>`).join('');
+  const box=$('qres');
+  if(!qTerm){box.hidden=true;box.innerHTML='';return}
+  box.hidden=false;
+  const rows=qJobs.map(j=>{
+    const on=jobs.find(x=>x.id===String(j.id)),url=safeUrl(j.url);
+    const c=j.client||{};
+    const meta=[qBudget(j),j.proposal_count!=null?j.proposal_count+' proposals':j.proposals_tier?j.proposals_tier+' proposals':'',[c.country,c.total_spent&&c.total_spent+' spent',c.rating&&c.rating+'★'].filter(Boolean).join(', '),j.published_date&&ago(j.published_date)].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('');
+    const act=on?`<span class="stamp s-${esc(on.status||'new')}">On board: ${esc(STAMP[on.status||'new']||on.status)}</span>`:j.applied?'<span class="stamp s-applied">You applied</span>':`<div class="btns"><button class="b pri" data-qadd="${esc(j.id)}"${canWrite?'':' disabled'}>Add to board</button></div>`;
+    return `<div class="qrow"><div><p class="t">${url?`<a href="${esc(url)}" target="_blank" rel="noopener">${esc(j.title||'Upwork job')}</a>`:esc(j.title||'Upwork job')}</p><div class="meta">${meta}</div>${j.description_snippet?`<p class="snip">${esc(stripTags(j.description_snippet).slice(0,240))}</p>`:''}</div><div class="act">${act}</div></div>`;
+  }).join('');
+  const status=qBusy&&!qJobs.length?'<div class="empty">Searching Upwork…</div>':qErr&&!qJobs.length?`<div class="empty err">${esc(qErr)}</div>`:!qJobs.length?'<div class="empty">No open jobs with these words in the title right now.</div>':'';
+  const more=qJobs.length?(qBusy?'<div class="qmore busy">Loading…</div>':qErr?`<div class="qmore err">${esc(qErr)}</div>`:qMore?'<div class="qmore"><button class="b" data-qmore="1">Show more</button></div>':''):'';
+  box.innerHTML=`<div class="qh"><b>Newest Upwork jobs with “${esc(qTerm)}” in the title</b><span class="right"><a href="${esc(qWebUrl(qTerm))}" target="_blank" rel="noopener">Open on Upwork</a><button class="b" data-qclose="1">Close</button></span></div>${status||rows+more}`;
+}
+async function quickSearch(term,more){
+  if(!mcp){qTerm=term;qJobs=[];qErr='The Upwork connector isn’t available in this view. Use “Open on Upwork” instead.';renderQuick();return}
+  const seq=more?qSeq:++qSeq;
+  if(!more){qTerm=term;qJobs=[];qCursor=null;qMore=false}
+  qBusy=true;qErr='';renderQuick();
+  try{
+    if(!orgUid){const r=await mcp.callTool('Upwork','upwork__list_accounts',{});const a=(parse(r.payload)?.accounts||[]).find(x=>x.role==='TALENT');if(!a)throw{code:'no_account'};orgUid=a.org_uid}
+    const params={title:term,sort:'recency',limit:10};if(more&&qCursor)params.cursor=qCursor;
+    const r=await mcp.callTool('Upwork','upwork__find_jobs',{action:'search',org_uid:orgUid,params});
+    if(seq!==qSeq)return;
+    const p=parse(r.payload);if(!p||!Array.isArray(p.jobs))throw{code:'tool_error'};
+    const seen=new Set(qJobs.map(j=>String(j.id)));
+    qJobs=qJobs.concat(p.jobs.filter(j=>j&&j.id&&!seen.has(String(j.id))));
+    qCursor=p.pageInfo?.endCursor||p.next_cursor||null;qMore=!!(p.pageInfo?.hasNextPage??p.hasMore)&&!!qCursor;
+  }catch(x){if(seq!==qSeq)return;qErr=x?.code==='tool_error'?'Upwork search didn’t answer. Try again in a minute.':errText(x,'search Upwork')}
+  qBusy=false;renderQuick();
+}
+$('quick').addEventListener('click',e=>{const b=e.target.closest('button[data-q]');if(!b)return;const t=b.dataset.q;if(t===qTerm&&!qErr){qTerm='';qSeq++;qBusy=false;renderQuick();return}quickSearch(t,false)});
+$('qres').addEventListener('click',async e=>{
+  if(e.target.closest('[data-qclose]')){qTerm='';qSeq++;qBusy=false;renderQuick();return}
+  if(e.target.closest('[data-qmore]')){quickSearch(qTerm,true);return}
+  const b=e.target.closest('button[data-qadd]');if(!b)return;
+  const id=b.dataset.qadd,j=qJobs.find(x=>String(x.id)===id);if(!j)return;
+  if(!db){qErr='Not connected, so this can’t be saved.';renderQuick();return}
+  b.disabled=true;b.textContent='Adding…';
+  const now=new Date().toISOString(),c=j.client||{};
+  const doc={title:String(j.title||''),url:'https://www.upwork.com/jobs/~02'+id,status:'new',found:now,updated:now,manual:true,needs_enrich:true,note:'Added from quick search “'+qTerm+'”.',budget:qBudget(j),client:[c.country,c.total_spent&&c.total_spent+' spent'].filter(Boolean).join(', '),proposals:j.proposal_count!=null?String(j.proposal_count):String(j.proposals_tier||'')};
+  try{await db.doc('jobs/'+id).set(doc);if(mcp&&smp)setTimeout(()=>enrich(id,{}),300)}
+  catch(x){b.disabled=false;b.textContent='Add to board';qErr='Couldn’t save: '+(x?.code||x?.message||'error');renderQuick()}
+});
+renderQuick();
 render();
 (async()=>{
   const t=setTimeout(()=>{$('sync').textContent='Still connecting…'},10000);
@@ -267,7 +340,7 @@ render();
       clearTimeout(t);
       jobs=snap.docs.map(d=>({id:d.id,...d.data()}));
       $('sync').textContent='Live · '+jobs.length+' jobs';
-      render();
+      render();if(qTerm)renderQuick();
     },x=>{clearTimeout(t);$('sync').textContent='Couldn’t load jobs ('+(x?.code||'error')+')'});
   }catch(x){clearTimeout(t);$('sync').textContent='Couldn’t connect'}
 })();
